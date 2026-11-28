@@ -2,11 +2,11 @@
 ; Recommended AutoHotkeyU64 for dealing with 64bit process
 ;@Ahk2Exe-SetName Ram Search Tool
 ;@Ahk2Exe-SetDescription Learn memory basics with AutoHotkey
-;@Ahk2Exe-SetVersion 0.0.6
-;@Ahk2Exe-SetCopyright Copyright (c) 2025`, elModo7 - VictorDevLog
+;@Ahk2Exe-SetVersion 0.0.7
+;@Ahk2Exe-SetCopyright Copyright (c) 2026`, elModo7 - VictorDevLog
 ;@Ahk2Exe-SetOrigFilename Ram Search Tool.exe
-; This is a stripped down version of my EmuHook Search Tool 0.0.6
-version := "0.0.6"
+; This is a stripped down version of my EmuHook Search Tool 0.0.7
+version := "0.0.7"
 #NoEnv
 #SingleInstance, Force
 SetBatchlines -1
@@ -14,8 +14,11 @@ SetBatchlines -1
 DetectHiddenWindows, On
 ListLines, Off
 #Include <Memory>
+#Include %A_ScriptDir%\lib\MemoryScan.ahk
 #Include <aboutScreen>
 global searchValue, searchBytes, searchSize, searchType, searchProcessName, searchPID, searchOffset, statusBar, memoryListView, memory, addresses, comparePrevious, cancelSearch
+global scanBusy, searchPage := 1
+addresses := {}
 
 ; Tray Menu
 Menu, Tray, NoStandard
@@ -30,8 +33,8 @@ SendMessage 0x1501, 1, "Decimal value",, ahk_id %hEdtValue%
 Gui Add, Text, x184 y8 w33 h23 +0x200, Bytes:
 Gui Add, ComboBox, x224 y8 w68 Choose1 vsearchBytes, 1|2|4|8
 
-Gui Add, Text, x296 y8 w30 h23 +0x200, Size:
-Gui Add, Edit, hWndhEdtValue2 x328 y8 w89 h21 vsearchSize, 8
+Gui Add, Text, x296 y8 w47 h23 +0x200, Size KiB:
+Gui Add, Edit, hWndhEdtValue2 x345 y8 w72 h21 vsearchSize, 8
 SendMessage 0x1501, 1, "KiloBytes",, ahk_id %hEdtValue2%
 
 Gui Add, Text, x424 y8 w60 h23 +0x200, Scan Type:
@@ -51,9 +54,14 @@ Gui Add, Button, x528 y40 w80 h23 gnextSearch, Next Search
 
 Gui Add, Button, x8 y65 w120 h23 grescanCurrentSearch, Refresh Memory
 Gui Add, Button, x130 y65 w120 h23 gcancelCurrentSearch, Cancel Search
+Gui Add, Button, x252 y65 w120 h23 gshowMemoryRegions, Memory Regions
 Gui Add, CheckBox, x450 y65 w207 h23 vcomparePrevious, Compare with previous value
 
-Gui Add, ListView, x8 y92 w601 h264 +LV0x4000 +Grid -Multi +LV0x10000 vmemoryListView gmemListView, Address|Value
+Gui Add, ListView, x8 y92 w601 h234 +LV0x4000 +Grid -Multi +LV0x10000 vmemoryListView gmemListView, Address|Value
+
+Gui Add, Button, x8 y331 w70 h23 gpreviousSearchPage vprevPageButton Disabled, Previous
+Gui Add, Button, x83 y331 w70 h23 gnextSearchPage vnextPageButton Disabled, Next page
+Gui Add, Text, x162 y331 w135 h23 +0x200 vsearchPageText, Page 1 / 1
 
 Gui Add, StatusBar, vstatusBar, Ready
 
@@ -63,148 +71,27 @@ LV_ModifyCol(2, "Integer 290 Center")
 Gui Show, w623 h385, RAM Search Tool v%version% - 2025 (elModo7 / VictorDevLog)
 Return
 
+showMemoryRegions:
+    ShowNativeMemoryRegions(memory)
+return
+
 firstSearch:
-    Gui, Submit, NoHide
-    addresses := {}
-    curAddr := 0
-    GuiControl, 1:-Redraw, memoryListView
-    curSearchSize := getSearchSize(searchSize)
-    LV_Delete()
-    SB_SetParts(500)
-    initTickCount := A_TickCount
-    while (curAddr < curSearchSize){
-        if (!Mod(curAddr, 8192)) {
-            SB_SetProgress(Round(((curAddr * 100) / curSearchSize), 0))
-            SB_SetText("Found: " addresses.count(), 2)
-            if (cancelSearch) {
-                cancelSearch := 0
-                break
-            }
-        }
-        curOffset := searchOffset ? searchOffset + curAddr : curAddr
-        readValue := memory.rmd(curOffset, searchBytes*1)
-        switch searchType
-        {
-            case "Exact":
-                if (readValue == searchValue) {
-                    addresses[curOffset] := readValue
-                    LV_Add("", FHex(curOffset), readValue)
-                }
-            case "Bigger":
-                if (readValue > searchValue) {
-                    addresses[curOffset] := readValue
-                    LV_Add("", FHex(curOffset), readValue)
-                }
-            case "Smaller":
-                if (readValue < searchValue) {
-                    addresses[curOffset] := readValue
-                    LV_Add("", FHex(curOffset), readValue)
-                }
-            default:
-                addresses[curOffset] := readValue
-                LV_Add("", FHex(curOffset), readValue)
-        }
-        curAddr++
-    }
-    SB_SetProgress()
-    SB_SetParts(200, 300) ; three parts
-    SB_SetText("Ready.", 1)
-    SB_SetText("Read " curSearchSize " addresses in " Round((A_TickCount - initTickCount) / 1000, 2) " seconds. Found: " addresses.count(), 2)
-    SB_SetText("Read " curSearchSize " addresses in " Round((A_TickCount - initTickCount) / 1000, 2) " seconds.", 2)
-    SB_SetText("Found: " addresses.count(), 3)
-    GuiControl, 1:+Redraw, memoryListView
+    RunNativeSearch("First", memory)
 return
 
 nextSearch:
-    Gui, Submit, NoHide
-    GuiControl, 1:-Redraw, memoryListView
-    curSearchSize := addresses.count()
-    LV_Delete()
-    addressesAux := {}
-    SB_SetParts(500)
-    initTickCount := A_TickCount
-    for curAddr, previousValue in addresses
-    {
-        if (!Mod(A_index, 8192)) {
-            SB_SetProgress(Round(((A_index * 100) / curSearchSize), 0))
-            SB_SetText("Found: " addressesAux.count(), 2)
-            if (cancelSearch) {
-                cancelSearch := 0
-                break
-            }
-        }
-        readValue := memory.rmd(curAddr, searchBytes*1)
-        switch searchType
-        {
-            case "Exact":
-                if (readValue == searchValue) {
-                    addressesAux[curAddr] := readValue
-                    LV_Add("", FHex(curAddr), readValue)
-                }
-            case "Bigger":
-                if (comparePrevious ? readValue > previousValue : readValue > searchValue) {
-                    addressesAux[curAddr] := readValue
-                    LV_Add("", FHex(curAddr), readValue)
-                }
-            case "Smaller":
-                if (comparePrevious ? readValue < previousValue : readValue < searchValue) {
-                    addressesAux[curAddr] := readValue
-                    LV_Add("", FHex(curAddr), readValue)
-                }
-            case "Unchanged":
-                if (readValue == previousValue) {
-                    addressesAux[curAddr] := readValue
-                    LV_Add("", FHex(curAddr), readValue)
-                }
-            case "Changed":
-                if (readValue != previousValue) {
-                    addressesAux[curAddr] := readValue
-                    LV_Add("", FHex(curAddr), readValue)
-                }
-            default:
-                continue
-        }
-    }
-    addresses := addressesAux
-    SB_SetProgress()
-    SB_SetParts(200, 300)
-    SB_SetText("Ready.", 1)
-    SB_SetText("Read " curSearchSize " addresses in " Round((A_TickCount - initTickCount) / 1000, 2) " seconds.", 2)
-    SB_SetText("Found: " addresses.count(), 3)
-    GuiControl, 1:+Redraw, memoryListView
+    RunNativeSearch("Next", memory)
 return
 
 rescanCurrentSearch:
-    GuiControl, 1:-Redraw, memoryListView
-    curSearchSize := addresses.count()
-    LV_Delete()
-    SB_SetParts(500)
-    initTickCount := A_TickCount
-    addressesAux := {}
-    for curAddr, previousValue in addresses
-    {
-        if (!Mod(A_index, 8192)) {
-            SB_SetProgress(Round(((A_index * 100) / curSearchSize), 0))
-            SB_SetText("Found: " addressesAux.count(), 2)
-            if (cancelSearch) {
-                cancelSearch := 0
-                break
-            }
-        }
-        readValue := memory.rmd(curAddr, searchBytes*1)
-        addressesAux[curAddr] := readValue
-        LV_Add("", FHex(curAddr), readValue)
-    }
-    addresses := addressesAux
-    SB_SetProgress()
-    SB_SetParts(200, 300)
-    SB_SetText("Ready.", 1)
-    SB_SetText("Read " curSearchSize " addresses in " Round((A_TickCount - initTickCount) / 1000, 2) " seconds.", 2)
-    SB_SetText("Found: " addresses.count(), 3)
-    GuiControl, 1:+Redraw, memoryListView
+    RunNativeSearch("Refresh", memory)
 return
 
+#Include %A_ScriptDir%\lib\MemoryScanNative.ahk
+
 memListView:
+    if (scanBusy)
+        return
     if (A_GuiEvent = "DoubleClick") {
         LV_GetText(rowAddress, A_EventInfo, 1)
         LV_GetText(rowValue, A_EventInfo, 2)
@@ -229,18 +116,19 @@ return
 
 setRamValue:
     GuiControlGet, rowValue, ramEdit:, rowValue
-    memory.wmd(rowValue, rowAddress, searchBytes)
+    if (!memory.wmd(rowValue, rowAddress, searchBytes)) {
+        MsgBox, 48, Write failed, The selected address could not be written.
+        return
+    }
     gosub, closeRamEdit
-return
-
-cancelCurrentSearch:
-    cancelSearch := 1
 return
 
 ; *********************************
 ; ******** Other functions ********
 ; *********************************
 showProcessSearchGui:
+    if (scanBusy)
+        return
     Gui, 1:+Disabled
     Gui, pidGui:Default
     Gui, pidGui:+ToolWindow +Owner1
@@ -271,17 +159,26 @@ return
 processlistClicked:
 	if !(A_EventInfo > 0)
 		return
-    LV_GetText(searchPID, A_EventInfo, 1)
-    LV_GetText(searchProcessName, A_EventInfo, 2)
+    LV_GetText(selectedPID, A_EventInfo, 1)
+    LV_GetText(selectedName, A_EventInfo, 2)
+    selectedMemory := new Memory("ahk_pid " selectedPID, "pc")
+    if (!selectedMemory.pHndl) {
+        MsgBox, 48, Process unavailable, Could not open the selected process for reading.
+        return
+    }
+    if (!IsObject(memory) || selectedPID != searchPID) {
+        addresses := {}
+        searchPage := 1
+        RenderNativeSearch()
+        SB_SetText("Ready.")
+    }
+    searchPID := selectedPID
+    searchProcessName := selectedName
     GuiControl, 1:, searchProcessName, % "[" searchPID "] " searchProcessName
-    memory.Destroy()
-    memory := new Memory("ahk_pid " searchPID, "pc")
+    memory := selectedMemory
+    selectedMemory := ""
     gosub, destroyProcessListGui
 return
-
-getSearchSize(searchSize) {
-    return searchSize * 1024
-}
 
 showAboutScreenLabel:
     showAboutScreen("RAM Search Tool v " version, "Small utility to learn memory basics with AutoHotkey.`nAHK-L v1 is slow and NOT multithreaded, if you need a real RAM tool, you had better use something else.")
@@ -320,7 +217,7 @@ WTSEnumProcesses()
 {
     local tPtr := 0, pPtr := 0, nTTL := 0, LIST := ""
     ; DllCall("LoadLibrary", "Str", "Wtsapi32.dll")
-    if !(DllCall("Wtsapi32\WTSEnumerateProcesses", "Ptr", 0, "Int", 0, "Int", 1, "PtrP", pPtr, "PtrP", nTTL))
+    if !(DllCall("Wtsapi32\WTSEnumerateProcesses", "Ptr", 0, "Int", 0, "Int", 1, "PtrP", pPtr, "UInt*", nTTL))
         return "", DllCall("SetLastError", "Int", -1)
 
     tPtr := pPtr

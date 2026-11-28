@@ -22,13 +22,7 @@ class Memory {
         } else if (InStr(exeOrPid, "ahk_exe") || exeOrPid != "") {
             this.baseProc := this.getProgramPID(exeOrPid, "exe")
         } else {
-            MsgBox, 0x10, Error!, Wrong Executable format!
-            ExitApp
-        }
-        
-        if (this.baseProc == "") {
-            MsgBox, 0x10, Error!, Could not get base address!
-            ExitApp
+            return
         }
         SetFormat, integer, D
 	}
@@ -39,7 +33,7 @@ class Memory {
     
     Destroy() {
         if (this.pHndl)
-            DllCall("CloseHandle", "int", this.pHndl)
+            DllCall("CloseHandle", "Ptr", this.pHndl)
         this.pHndl := 0
     }
     
@@ -50,7 +44,9 @@ class Memory {
     ; Read Mem
     rm(MADDRESS, BYT := 1) {
         VarSetCapacity(MVALUE, BYT, 0)
-        DllCall("ReadProcessMemory", "UInt", this.pHndl, "Ptr", MADDRESS, "Ptr", &MVALUE, "Uint", BYT)
+        if (!DllCall("ReadProcessMemory", "Ptr", this.pHndl, "Ptr", MADDRESS
+            , "Ptr", &MVALUE, "UPtr", BYT, "UPtr*", read) || read != BYT)
+            return ""
         result := 0
         if (this.endian = "b") {
             Loop %BYT%
@@ -64,14 +60,15 @@ class Memory {
 
     ; Write Mem
     wm(WVALUE, MADDRESS, BYT := 1) {
-        if (this.endian = "b") {
-            VarSetCapacity(BYTES, BYT, 0)
-            Loop %BYT%
-                NumPut((WVALUE >> (8 * (BYT - A_Index))) & 0xFF, BYTES, A_Index - 1, "UChar")
-            DllCall("WriteProcessMemory", "UInt", this.pHndl, "UInt", MADDRESS, "Ptr", &BYTES, "Uint", BYT, "Uint*", 0)
-        } else {
-            DllCall("WriteProcessMemory", "UInt", this.pHndl, "UInt", MADDRESS, "Uint*", WVALUE, "Uint", BYT, "Uint*", 0)
+        if (BYT < 1 || BYT != Floor(BYT))
+            return false
+        VarSetCapacity(BYTES, BYT)
+        Loop, %BYT% {
+            shift := 8 * (this.endian = "b" ? BYT - A_Index : A_Index - 1)
+            NumPut((WVALUE >> shift) & 0xFF, BYTES, A_Index - 1, "UChar")
         }
+        return DllCall("WriteProcessMemory", "Ptr", this.pHndl, "Ptr", MADDRESS
+            , "Ptr", &BYTES, "UPtr", BYT, "UPtr*", written) && written = BYT
     }
     
     ; Read string from memory
@@ -198,12 +195,12 @@ class Memory {
     
     ; Read Mem Detect -> Detects the address space based on the system
     rmd(targetAddr, BYT := 1, ramBlock := "ram") {
-        return this.rm(this.detectAddressSpace(targetAddr, ramBlock), BYT, this.endian)
+        return this.rm(this.detectAddressSpace(targetAddr, ramBlock), BYT)
     }
 
     ; Write Mem Detect -> Detects the address space based on the system
     wmd(WVALUE, targetAddr, BYT := 1, ramBlock := "ram") {
-        this.wm(WVALUE, this.detectAddressSpace(targetAddr, ramBlock), BYT, this.endian)
+        return this.wm(WVALUE, this.detectAddressSpace(targetAddr, ramBlock), BYT)
     }
     
     detectAddressSpace(targetAddr, ramBlock := "ram"){
@@ -221,9 +218,17 @@ class Memory {
         if mode
             SetTitleMatchMode, %mode%
         DetectHiddenWindows, Off
-        if !hWnd
-            return
-        return DllCall(A_PtrSize = 4 ? "GetWindowLong" : "GetWindowLongPtr", "Ptr", hWnd, "Int", -6, A_Is64bitOS ? "Int64" : "UInt")
+        if (hWnd) {
+            baseAddress := DllCall(A_PtrSize = 4 ? "GetWindowLong" : "GetWindowLongPtr"
+                , "Ptr", hWnd, "Int", -6, "UPtr")
+            if (baseAddress)
+                return baseAddress
+        }
+        ; Console and background processes can have no window.
+        if (DllCall("Psapi\EnumProcessModules", "Ptr", this.pHndl, "UPtr*", mainModule
+            , "UInt", A_PtrSize, "UInt*", needed) && needed >= A_PtrSize)
+            return mainModule
+        return 0
     }
 
 	; rmWithoutHex
@@ -248,8 +253,10 @@ class Memory {
             this.programPID_ahk := exe
             this.programPID := StrReplace(exe, "ahk_pid ")
         }
-        this.pHndl := DllCall("OpenProcess", "int", 2035711, "char", 0, "UInt", this.programPID, "UInt")
-        this.ram := this.getProcessBaseAddress()
+        this.pHndl := DllCall("OpenProcess", "UInt", 0x438, "Int", false, "UInt", this.programPID, "Ptr")
+        if (!this.pHndl)
+            this.pHndl := DllCall("OpenProcess", "UInt", 0x410, "Int", false, "UInt", this.programPID, "Ptr")
+        this.ram := this.pHndl ? this.getProcessBaseAddress() : 0
 		return this.ram
     }
 }

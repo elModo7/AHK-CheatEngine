@@ -23,3 +23,15 @@ This is a stripped down version of one of my [EmuHook](https://github.com/elModo
 
 - `RAM Search Tool.ahk` keeps the original native AutoHotkey GUI.
 - `RAM Search Tool Neutron.ahk` adds a parallel Neutron/Trident UI with the same process search, RAM scan, refresh, cancel, compare, and memory edit workflow.
+
+## Scan a memory region
+
+1. Attach to a process and open **Memory Regions**.
+2. Choose a readable region by its start, exclusive end, size, permissions, or type. For a value that changes at runtime, a private read/write region is a common starting point.
+3. Select **Use Region** in the native interface or click the start address in Neutron. This fills **Offset** and **Size** in KiB for **First Search**.
+
+Offsets are relative to the process base when it can be resolved. The picker indicates when it uses absolute addresses. Use AutoHotkey v1 x64 to scan addresses above 4 GiB.
+
+Both interfaces read in blocks and keep all matching addresses for **Next Search** and **Refresh**. Results are paged. The native UI shows 2,000 rows per page, and Neutron allows up to 5,000. **Cancel** keeps the results processed so far.
+
+Run `tests/MemoryScan.test.ahk` with AutoHotkey v1 to verify the engine against controlled memory in its own process.

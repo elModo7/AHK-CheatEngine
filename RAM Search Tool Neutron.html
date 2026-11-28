@@ -335,6 +335,15 @@
       align-items: center;
     }
 
+    .page-tools {
+      white-space: nowrap;
+    }
+
+    .page-tools button {
+      min-height: 26px;
+      padding: 3px 8px;
+    }
+
     .table-wrap {
       flex: 1;
       min-height: 0;
@@ -444,6 +453,10 @@
       width: 360px;
     }
 
+    .dialog.regions {
+      width: 735px;
+    }
+
     .dialog-head {
       display: flex;
       align-items: center;
@@ -517,6 +530,7 @@
               <input id="processName" name="processName" type="text" placeholder="mGBA.exe" disabled>
               <button type="button" onclick="ahk.ShowProcessPanel(event)">Find</button>
             </div>
+            <button type="button" onclick="ahk.ShowMemoryRegions(event)">Memory Regions</button>
           </div>
 
           <div class="section">
@@ -536,7 +550,7 @@
                 </select>
               </div>
               <div class="field">
-                <label for="searchSize">Size KB</label>
+                <label for="searchSize">Size (KiB)</label>
                 <input id="searchSize" name="searchSize" type="text" value="8">
               </div>
             </div>
@@ -558,9 +572,9 @@
               </div>
             </div>
             <div class="field">
-              <label for="displayLimit">Rows to render</label>
-              <input id="displayLimit" name="displayLimit" type="text" value="5000">
-              <div class="hint">Use 0 to render every result.</div>
+              <label for="rowsPerPage">Rows per page</label>
+              <input id="rowsPerPage" name="rowsPerPage" type="text" value="5000">
+              <div class="hint">Up to 5,000 rows per page.</div>
             </div>
             <label class="checkline" for="comparePrevious">
               <input id="comparePrevious" name="comparePrevious" type="checkbox" value="1">
@@ -609,9 +623,14 @@
             <span id="progressLabel">0%</span>
           </div>
           <div>Found <span id="foundInline">0</span> | Shown <span id="shownInline">0</span></div>
+          <div class="page-tools">
+            <button id="previousPage" type="button" onclick="ahk.SearchPage(-1)" disabled>Previous</button>
+            <span id="pageLabel">Page 1 / 1</span>
+            <button id="nextPage" type="button" onclick="ahk.SearchPage(1)" disabled>Next</button>
+          </div>
         </div>
 
-        <div class="table-wrap">
+        <div class="table-wrap" id="resultsScroll">
           <table>
             <thead>
               <tr>
@@ -655,6 +674,26 @@
             <tbody id="processRows">
               <tr><td colspan="2" class="empty">No process search yet.</td></tr>
             </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="regionPanel" class="panel">
+    <div class="dialog regions">
+      <div class="dialog-head">
+        <h2>Memory Regions</h2>
+        <button class="close" type="button" aria-label="Close" onclick="closeMemoryRegions()">r</button>
+      </div>
+      <div class="dialog-body">
+        <p id="regionDetails"></p>
+        <div class="process-table">
+          <table>
+            <thead>
+              <tr><th>Start</th><th>End (exclusive)</th><th>Size (KiB)</th><th>Permissions</th><th>Type</th></tr>
+            </thead>
+            <tbody id="regionRows"></tbody>
           </table>
         </div>
       </div>
@@ -706,6 +745,16 @@
       window.selectedAddress = row.getAttribute("data-address");
       window.selectedValue = row.getAttribute("data-value");
       ahk.EditAddress(evt || window.event);
+    }
+
+    function closeMemoryRegions() {
+      document.getElementById("regionPanel").className = "panel";
+    }
+
+    function useMemoryRegion(button) {
+      document.getElementById("searchOffset").value = button.getAttribute("data-offset");
+      document.getElementById("searchSize").value = button.getAttribute("data-size");
+      closeMemoryRegions();
     }
   </script>
 </body>

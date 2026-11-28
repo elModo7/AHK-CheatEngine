@@ -2,11 +2,11 @@
 ; Recommended AutoHotkeyU64 for dealing with 64bit process
 ;@Ahk2Exe-SetName Ram Search Tool Neutron
 ;@Ahk2Exe-SetDescription Learn memory basics with AutoHotkey using a Neutron UI
-;@Ahk2Exe-SetVersion 0.0.7
+;@Ahk2Exe-SetVersion 0.0.8
 ;@Ahk2Exe-SetCopyright Copyright (c) 2026`, elModo7 - VictorDevLog
 ;@Ahk2Exe-SetOrigFilename Ram Search Tool Neutron.exe
 
-version := "0.0.7"
+version := "0.0.8"
 #NoEnv
 #SingleInstance, Force
 SetBatchLines, -1
@@ -16,22 +16,18 @@ ListLines, Off
 SetWorkingDir, %A_ScriptDir%
 
 #Include %A_ScriptDir%\lib\Memory.ahk
+#Include %A_ScriptDir%\lib\MemoryScan.ahk
 #Include %A_ScriptDir%\lib\Neutron.ahk
 #Include %A_ScriptDir%\lib\aboutScreen.ahk
 
 global neutron, memory, addresses, searchBytes, comparePrevious, cancelSearch
 global searchValue, searchSize, searchType, searchOffset, searchPID, searchProcessName
-global displayLimit, renderedRows, lastReadCount, lastElapsed, lastFound
+global rowsPerPage := 5000, searchPage := 1, scanBusy
 
 addresses := {}
 searchBytes := 1
 comparePrevious := 0
 cancelSearch := 0
-displayLimit := 5000
-renderedRows := 0
-lastReadCount := 0
-lastElapsed := 0
-lastFound := 0
 
 Menu, Tray, NoStandard
 Menu, Tray, Icon, shell32.dll, 13
@@ -41,7 +37,7 @@ Menu, Tray, Add, Exit, NeutronClose
 neutron := new NeutronWindow()
 neutron.Load("RAM Search Tool Neutron.html")
 neutron.Gui("+LabelNeutron")
-neutron.Show("w1040 h680", "RAM Search Tool Neutron v" version)
+neutron.Show("w1040 h760", "RAM Search Tool Neutron v" version)
 SetTimer, InitDashboard, -150
 return
 
@@ -52,166 +48,118 @@ InitDashboard:
     UpdateMetrics(0, 0, 0, 0)
 return
 
-FirstSearch(neutron, event)
-{
-    global memory, addresses, searchBytes, comparePrevious, cancelSearch
-    global searchValue, searchSize, searchType, searchOffset, displayLimit
-
-    event.preventDefault()
-    if (!EnsureProcess())
-        return
-
-    ReadSearchForm(neutron, neutron.qs("#searchForm"))
-    addresses := {}
-    cancelSearch := 0
-    curAddr := 0
-    curSearchSize := GetSearchSize(searchSize)
-    initTickCount := A_TickCount
-    html := ""
-    rendered := 0
-
-    ClearResults()
-    SetBusy(1)
-    SetStatus("First search running...", "busy")
-    UpdateMetrics(0, curSearchSize, 0, 0)
-
-    while (curAddr < curSearchSize)
-    {
-        if (!Mod(curAddr, 8192)) {
-            UpdateProgress(curAddr, curSearchSize, addresses.Count(), rendered)
-            Sleep, -1
-            if (cancelSearch) {
-                cancelSearch := 0
-                break
-            }
-        }
-
-        curOffset := searchOffset ? searchOffset + curAddr : curAddr
-        readValue := memory.rmd(curOffset, searchBytes * 1)
-
-        if (ShouldKeepFirst(readValue, searchValue, searchType)) {
-            addresses[curOffset] := readValue
-            if (ShouldRenderRow(rendered, displayLimit)) {
-                html .= ResultRow(curOffset, readValue)
-                rendered++
-            }
-        }
-        curAddr++
-    }
-
-    FinishSearch(html, curSearchSize, initTickCount, addresses.Count(), rendered, cancelSearch ? "Canceled." : "Ready.")
-    SetBusy(0)
+FirstSearch(neutron, event) {
+    QueueSearch("First")
 }
 
-NextSearch(neutron, event)
-{
-    global memory, addresses, searchBytes, comparePrevious, cancelSearch
-    global searchValue, searchType, displayLimit
-
-    event.preventDefault()
-    if (!EnsureProcess())
-        return
-    if (addresses.Count() <= 0) {
-        SetStatus("Run a first search before refining results.", "warn")
-        return
-    }
-
-    ReadSearchForm(neutron, neutron.qs("#searchForm"))
-    cancelSearch := 0
-    curSearchSize := addresses.Count()
-    addressesAux := {}
-    initTickCount := A_TickCount
-    html := ""
-    rendered := 0
-
-    ClearResults()
-    SetBusy(1)
-    SetStatus("Next search refining current results...", "busy")
-    UpdateMetrics(addresses.Count(), curSearchSize, 0, 0)
-
-    for curAddr, previousValue in addresses
-    {
-        if (!Mod(A_Index, 8192)) {
-            UpdateProgress(A_Index, curSearchSize, addressesAux.Count(), rendered)
-            Sleep, -1
-            if (cancelSearch) {
-                cancelSearch := 0
-                break
-            }
-        }
-
-        readValue := memory.rmd(curAddr, searchBytes * 1)
-        if (ShouldKeepNext(readValue, previousValue, searchValue, searchType, comparePrevious)) {
-            addressesAux[curAddr] := readValue
-            if (ShouldRenderRow(rendered, displayLimit)) {
-                html .= ResultRow(curAddr, readValue)
-                rendered++
-            }
-        }
-    }
-
-    addresses := addressesAux
-    FinishSearch(html, curSearchSize, initTickCount, addresses.Count(), rendered, cancelSearch ? "Canceled." : "Ready.")
-    SetBusy(0)
+NextSearch(neutron, event) {
+    QueueSearch("Next")
 }
 
-RefreshSearch(neutron, event)
-{
-    global memory, addresses, searchBytes, cancelSearch, displayLimit
-
-    event.preventDefault()
-    if (!EnsureProcess())
-        return
-    if (addresses.Count() <= 0) {
-        SetStatus("There are no addresses to refresh yet.", "warn")
-        return
-    }
-
-    ReadSearchForm(neutron, neutron.qs("#searchForm"))
-    cancelSearch := 0
-    curSearchSize := addresses.Count()
-    addressesAux := {}
-    initTickCount := A_TickCount
-    html := ""
-    rendered := 0
-
-    ClearResults()
-    SetBusy(1)
-    SetStatus("Refreshing current addresses...", "busy")
-
-    for curAddr, previousValue in addresses
-    {
-        if (!Mod(A_Index, 8192)) {
-            UpdateProgress(A_Index, curSearchSize, addressesAux.Count(), rendered)
-            Sleep, -1
-            if (cancelSearch) {
-                cancelSearch := 0
-                break
-            }
-        }
-
-        readValue := memory.rmd(curAddr, searchBytes * 1)
-        addressesAux[curAddr] := readValue
-        if (ShouldRenderRow(rendered, displayLimit)) {
-            html .= ResultRow(curAddr, readValue)
-            rendered++
-        }
-    }
-
-    addresses := addressesAux
-    FinishSearch(html, curSearchSize, initTickCount, addresses.Count(), rendered, cancelSearch ? "Canceled." : "Ready.")
-    SetBusy(0)
+RefreshSearch(neutron, event) {
+    QueueSearch("Refresh")
 }
 
-RequestCancel(neutron, event)
-{
-    global cancelSearch
-    cancelSearch := 1
-    SetStatus("Cancel requested. Waiting for the current batch to finish...", "warn")
+QueueSearch(action) {
+    if (scanBusy)
+        return
+    scanBusy := true
+    cancelSearch := false
+    ; Return from the browser event before scanning so Cancel can be dispatched.
+    job := Func("RunSearch").Bind(action)
+    SetTimer, % job, -1
+}
+
+RunSearch(action) {
+    try {
+        if (!EnsureProcess())
+            return
+        if (action != "First" && !addresses.Count()) {
+            SetStatus("Run a first search before refining or refreshing results.", "warn")
+            return
+        }
+        ReadSearchForm(neutron, neutron.qs("#searchForm"))
+        SetBusy(1)
+        ClearResults()
+        SetStatus(action = "First" ? "First search running..."
+            : action = "Next" ? "Refining current results..." : "Refreshing current results...", "busy")
+        UpdateProgress(0, 0, 0, 0)
+        started := A_TickCount
+        scan := new MemoryScan(memory)
+        callback := Func("NeutronScanProgress")
+        if (action = "First") {
+            length := searchSize * 1024
+            total := searchBytes > 0 ? Max(0, Floor(length) - searchBytes + 1) : 0
+            addresses := scan.First(searchOffset, length, searchBytes, searchType, searchValue, callback)
+        } else {
+            total := addresses.Count()
+            addresses := scan.Refine(addresses, searchBytes, action = "Refresh" ? action : searchType
+                , searchValue, comparePrevious, callback)
+        }
+        elapsed := Round((A_TickCount - started) / 1000, 2)
+        searchPage := 1
+        rendered := RenderSearchPage()
+        found := addresses.Count()
+        UpdateProgress(scan.cancelled ? scan.processed : total, total, found, rendered)
+        UpdateMetrics(found, scan.processed, elapsed, rendered)
+        SetStatus((scan.cancelled ? "Canceled." : "Ready.") " Processed " scan.processed
+            . " addresses in " elapsed " seconds. Found: " found ".", scan.cancelled ? "warn" : "ok")
+    } finally {
+        scanBusy := false
+        SetBusy(0)
+    }
+}
+
+NeutronScanProgress(processed, total, found) {
+    UpdateProgress(processed, total, found, 0)
+    Sleep, -1
+    return cancelSearch
+}
+
+RequestCancel(neutron, event) {
+    if (scanBusy)
+        cancelSearch := true
+}
+
+SearchPage(neutron, step) {
+    job := Func("ChangeSearchPage").Bind(step)
+    SetTimer, % job, -1
+}
+
+ChangeSearchPage(step) {
+    if (scanBusy)
+        return
+    searchPage := Min(Max(1, Ceil(addresses.Count() / rowsPerPage)), Max(1, searchPage + step))
+    shown := RenderSearchPage()
+    neutron.qs("#metricShown").innerText := shown
+    neutron.qs("#shownInline").innerText := shown
+}
+
+ShowMemoryRegions(neutron, event) {
+    SetTimer, RenderMemoryRegions, -1
+}
+
+RenderMemoryRegions() {
+    if (scanBusy || !EnsureProcess())
+        return
+    scan := new MemoryScan(memory)
+    regions := scan.RegionChoices()
+    html := ""
+    for _, row in regions.rows {
+        html .= neutron.FormatHTML("<tr><td><button type=""button"" data-offset=""{}"" data-size=""{}"" onclick=""useMemoryRegion(this)"">{}</button></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>"
+            , row.start, row.size, row.start, row.end, row.size, row.permissions, row.kind)
+    }
+    if (html = "")
+        html := "<tr><td colspan=""5"" class=""empty"">No readable regions found.</td></tr>"
+    neutron.qs("#regionDetails").innerText := regions.detail
+    neutron.qs("#regionRows").innerHTML := html
+    SetPanelVisible("#regionPanel", 1)
 }
 
 ShowProcessPanel(neutron, event)
 {
+    if (scanBusy)
+        return
     SetPanelVisible("#processPanel", 1)
     neutron.qs("#processSearch").focus()
 }
@@ -245,19 +193,33 @@ SearchProcesses(neutron, event)
     neutron.qs("#processCount").innerText := matches " matches"
 }
 
-SelectProcess(neutron, event)
-{
-    global memory, searchPID, searchProcessName
+SelectProcess(neutron, event) {
+    SetTimer, AttachSelectedProcess, -1
+}
 
-    searchPID := neutron.wnd.selectedPid
-    searchProcessName := neutron.wnd.selectedProcess
-    if (searchPID == "")
+AttachSelectedProcess() {
+    if (scanBusy)
         return
-
-    if (IsObject(memory))
-        memory.Destroy()
-
-    memory := new Memory("ahk_pid " searchPID, "pc")
+    selectedPid := neutron.wnd.selectedPid
+    selectedName := neutron.wnd.selectedProcess
+    if (selectedPid = "")
+        return
+    target := new Memory("ahk_pid " selectedPid, "pc")
+    if (!target.pHndl) {
+        SetPanelVisible("#processPanel", 0)
+        SetStatus("Could not open the selected process for reading.", "warn")
+        return
+    }
+    if (!IsObject(memory) || selectedPid != searchPID) {
+        addresses := {}
+        searchPage := 1
+        RenderSearchPage()
+        UpdateProgress(0, 0, 0, 0)
+        UpdateMetrics(0, 0, 0, 0)
+    }
+    memory := target
+    searchPID := selectedPid
+    searchProcessName := selectedName
     neutron.qs("#processName").value := "[" searchPID "] " searchProcessName
     neutron.qs("#targetBadge").innerText := "PID " searchPID
     SetPanelVisible("#processPanel", 0)
@@ -266,7 +228,8 @@ SelectProcess(neutron, event)
 
 EditAddress(neutron, event)
 {
-    global searchBytes
+    if (scanBusy)
+        return
 
     address := neutron.wnd.selectedAddress
     value := neutron.wnd.selectedValue
@@ -287,19 +250,24 @@ CloseEditPanel(neutron, event)
 
 SetRamValue(neutron, event)
 {
-    global memory, searchBytes
-
     event.preventDefault()
-    if (!EnsureProcess())
+    SetTimer, WriteSelectedValue, -1
+}
+
+WriteSelectedValue() {
+    if (scanBusy || !EnsureProcess())
         return
 
-    formData := neutron.GetFormData(event.target)
     address := neutron.qs("#editAddress").innerText
-    value := formData.editValue
-    memory.wmd(value, address, searchBytes)
+    value := neutron.qs("#editValue").value
+    if (!memory.wmd(value, address, searchBytes)) {
+        SetPanelVisible("#editPanel", 0)
+        SetStatus("Could not write to " address ".", "warn")
+        return
+    }
     SetPanelVisible("#editPanel", 0)
     SetStatus("Wrote " value " to " address ".", "ok")
-    RefreshSearch(neutron, event)
+    QueueSearch("Refresh")
 }
 
 ShowAbout(neutron := "", event := "")
@@ -314,7 +282,7 @@ return
 
 ReadSearchForm(neutron, formElement)
 {
-    global searchValue, searchBytes, searchSize, searchType, searchOffset, comparePrevious, displayLimit
+    global searchValue, searchBytes, searchSize, searchType, searchOffset, comparePrevious, rowsPerPage
 
     formData := neutron.GetFormData(formElement)
     searchValue := formData.searchValue + 0
@@ -323,80 +291,37 @@ ReadSearchForm(neutron, formElement)
     searchType := formData.searchType
     searchOffset := formData.searchOffset == "" ? 0 : formData.searchOffset + 0
     comparePrevious := formData.comparePrevious ? 1 : 0
-    displayLimit := formData.displayLimit == "" ? 0 : formData.displayLimit + 0
+    requested := Floor(formData.rowsPerPage + 0)
+    rowsPerPage := requested > 0 ? Min(requested, 5000) : 5000
 }
 
 EnsureProcess()
 {
     global memory
-    if (!IsObject(memory)) {
+    if (!IsObject(memory) || !memory.pHndl) {
         SetStatus("Pick a target process first.", "warn")
         return 0
     }
     return 1
 }
 
-ShouldKeepFirst(readValue, searchValue, searchType)
-{
-    switch searchType
-    {
-        case "Exact":
-            return readValue == searchValue
-        case "Bigger":
-            return readValue > searchValue
-        case "Smaller":
-            return readValue < searchValue
-        default:
-            return 1
+RenderSearchPage() {
+    rows := MemoryScan.Page(addresses, searchPage, rowsPerPage)
+    html := ""
+    for _, row in rows {
+        address := FHex(row.address)
+        value := Format("{:d}", row.value)
+        html .= neutron.FormatHTML("<tr ondblclick=""editAddress(this, event)"" data-address=""{}"" data-value=""{}""><td>{}</td><td>{}</td></tr>", address, value, address, value)
     }
-}
-
-ShouldKeepNext(readValue, previousValue, searchValue, searchType, comparePrevious)
-{
-    switch searchType
-    {
-        case "Exact":
-            return readValue == searchValue
-        case "Bigger":
-            return comparePrevious ? readValue > previousValue : readValue > searchValue
-        case "Smaller":
-            return comparePrevious ? readValue < previousValue : readValue < searchValue
-        case "Unchanged":
-            return readValue == previousValue
-        case "Changed":
-            return readValue != previousValue
-        default:
-            return 0
-    }
-}
-
-ShouldRenderRow(rendered, limit)
-{
-    return (limit <= 0 || rendered < limit)
-}
-
-ResultRow(address, value)
-{
-    global neutron
-    return neutron.FormatHTML("<tr ondblclick=""editAddress(this, event)"" data-address=""{}"" data-value=""{}""><td>{}</td><td>{}</td></tr>", FHex(address), value, FHex(address), value)
-}
-
-FinishSearch(html, readCount, initTickCount, foundCount, rendered, message)
-{
-    elapsed := Round((A_TickCount - initTickCount) / 1000, 2)
-    if (html == "")
+    if (html = "")
         html := "<tr><td colspan=""2"" class=""empty"">No addresses to show.</td></tr>"
-
-    SetResults(html)
-    UpdateProgress(readCount, readCount, foundCount, rendered)
-    UpdateMetrics(foundCount, readCount, elapsed, rendered)
-    SetStatus(message " Read " readCount " addresses in " elapsed " seconds. Found: " foundCount ".", message == "Canceled." ? "warn" : "ok")
-}
-
-SetResults(html)
-{
-    global neutron
     neutron.qs("#resultsBody").innerHTML := html
+    neutron.qs("#resultsScroll").scrollTop := 0
+    pages := Max(1, Ceil(addresses.Count() / rowsPerPage))
+    neutron.qs("#pageLabel").innerText := "Page " searchPage " / " pages
+    neutron.qs("#previousPage").disabled := searchPage <= 1
+    neutron.qs("#nextPage").disabled := searchPage >= pages
+    return rows.Length()
 }
 
 ClearResults()
@@ -419,11 +344,7 @@ UpdateProgress(current, total, found, rendered)
 
 UpdateMetrics(found, readCount, elapsed, rendered)
 {
-    global neutron, lastFound, lastReadCount, lastElapsed, renderedRows
-    lastFound := found
-    lastReadCount := readCount
-    lastElapsed := elapsed
-    renderedRows := rendered
+    global neutron
     neutron.qs("#metricFound").innerText := found
     neutron.qs("#metricRead").innerText := readCount
     neutron.qs("#metricTime").innerText := elapsed "s"
@@ -449,11 +370,6 @@ SetPanelVisible(selector, visible)
     neutron.qs(selector).className := visible ? "panel panel-visible" : "panel"
 }
 
-GetSearchSize(searchSize)
-{
-    return searchSize * 1024
-}
-
 NeutronClose:
 NeutronEscape:
     ExitApp
@@ -462,7 +378,7 @@ return
 WTSEnumProcesses()
 {
     local tPtr := 0, pPtr := 0, nTTL := 0, arrList := []
-    if !(DllCall("Wtsapi32\WTSEnumerateProcesses", "Ptr", 0, "Int", 0, "Int", 1, "PtrP", pPtr, "PtrP", nTTL))
+    if !(DllCall("Wtsapi32\WTSEnumerateProcesses", "Ptr", 0, "Int", 0, "Int", 1, "PtrP", pPtr, "UInt*", nTTL))
         return arrList
 
     tPtr := pPtr
